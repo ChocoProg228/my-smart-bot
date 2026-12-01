@@ -39,6 +39,7 @@ async def handle_post(message: types.Message):
     if not text.strip():
         await message.answer("Не вижу текста. Перешли пост или напиши текст.")
         return
+
     post_link = ""
     if message.forward_from_chat and message.forward_from_message_id:
         chat_username = message.forward_from_chat.username
@@ -47,7 +48,12 @@ async def handle_post(message: types.Message):
         else:
             chat_id_str = str(message.forward_from_chat.id).replace("-100", "")
             post_link = f"https://t.me/c/{chat_id_str}/{message.forward_from_message_id}"
-    user_posts[message.message_id] = {"text": text, "link": post_link}
+
+    # Сохраняем ID фото, если оно есть в посте
+    photo_id = message.photo[-1].file_id if message.photo else None
+
+    user_posts[message.message_id] = {"text": text, "link": post_link, "photo": photo_id}
+    
     await message.answer(
         "Выбери режим обработки:", 
         reply_markup=get_mode_keyboard(), 
@@ -58,53 +64,74 @@ async def handle_post(message: types.Message):
 async def process_mode(callback: CallbackQuery):
     original_msg_id = callback.message.reply_to_message.message_id if callback.message.reply_to_message else None
     post_data = user_posts.get(original_msg_id)
+    
     if not post_data:
         await callback.answer("Ошибка: пост не найден. Перешли его заново.", show_alert=True)
         return
+
     await callback.answer("Обрабатываю...")
     await callback.message.edit_reply_markup(reply_markup=None)
+
     original_text = post_data["text"]
     post_link = post_data["link"]
+    photo_id = post_data.get("photo")
     mode = callback.data
 
     if mode == "simple":
-        # ИСПРАВЛЕННЫЙ ПРОМПТ: Требуем грамматику, только суть и строго русский язык
+        # Просим написать P.S. вместо Итога
         prompt = (
             "Ты — профессиональный редактор Telegram-канала. Разбей текст на логические абзацы. "
             "ИСПРАВЬ все грамматические и орфографические ошибки. Сделай текст максимально кратким, оставь только суть. "
-            "СТРОГО отвечай на русском языке. В конце добавь абзац с заголовком '📌 Итог:' и в 1 предложении напиши главную мысль. "
+            "СТРОГО отвечай на русском языке. В самом конце добавь короткое предложение, начинающееся с 'P.S. ', где будет главная мысль текста. "
             f"Текст: {original_text}"
         )
     else:
-        # ИСПРАВЛЕННЫЙ ПРОМПТ: Требуем убрать воду, только суть и строго русский
+        # Просим написать P.S. вместо Итога
         prompt = (
             "Ты — креативный редактор Telegram-канала. Полностью перепиши этот текст своими словами. "
             "Убери всю 'воду' и лишние детали, оставь только факты и суть. Сделай текст коротким и живым. "
             "Разбей на абзацы. ИСПРАВЬ все грамматические ошибки. СТРОГО отвечай на русском языке. "
-            "В конце добавь свой вывод с заголовком '💡 Итог:' на основе смысла текста. "
+            "В самом конце добавь короткое предложение, начинающееся с 'P.S. ', где будет твой вывод на основе смысла текста. "
             f"Текст: {original_text}"
         )
 
     try:
-        # СМЕНИЛИ МОДЕЛЬ на более умную (Ultra вместо Lightning)
         response = await client.chat.completions.create(
             model="nvidia/nemotron-3-ultra-550b-a55b:free",
             messages=[{"role": "user", "content": prompt}],
-            temperature=0.5, # Уменьшили температуру, чтобы модель меньше фантазировала
+            temperature=0.5,
         )
         result = response.choices[0].message.content
     except Exception as e:
         await callback.message.answer(f"Ошибка нейросети:\n{e}")
         return
 
-    if mode == "simple" and post_link:
-        result += f'\n\n<a href="{post_link}">🔗 Ссылка на пост</a>'
+    # Делаем текст цитатой
+    formatted_result = f"<blockquote>{result}</blockquote>"
 
-    await callback.message.answer(
-        result, 
-        parse_mode="HTML", 
-        reply_to_message_id=callback.message.reply_to_message.message_id
-    )
+    # Если нужен режим 1, добавляем ссылку
+    if mode == "simple" and post_link:
+        formatted_result += f'\n\n<a href="{post_link}">🔗 Ссылка на пост</a>'
+
+    # Отправляем: если есть фото - отправляем с фото (фото будет сверху), если нет - просто текст
+    if photo_id:
+        try:
+            await callback.message.answer_photo(
+                photo=photo_id,
+                caption=formatted_result,
+                parse_mode="HTML"
+            )
+        except Exception as e:
+            # Если текст слишком длинный для подписи к фото (лимит 1024 символа), отправляем текстом
+            await callback.message.answer(
+                formatted_result, 
+                parse_mode="HTML"
+            )
+    else:
+        await callback.message.answer(
+            formatted_result, 
+            parse_mode="HTML"
+        )
 
 # ===== ВЕБ-СЕРВЕР ДЛЯ RENDER =====
 async def healthcheck(request):
@@ -138,4 +165,4 @@ async def main():
     await asyncio.Event().wait()
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    asyncio.run(main()) 

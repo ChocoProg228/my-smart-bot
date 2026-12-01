@@ -7,8 +7,7 @@ from aiogram.filters import Command
 from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, CallbackQuery
 from openai import AsyncOpenAI
 
-# ===== ТВОИ НАСТРОЙКИ =====
-# Токены мы позже спрячем в переменные окружения на Render, пока оставь их здесь
+# ===== НАСТРОЙКИ =====
 BOT_TOKEN = os.environ.get("BOT_TOKEN")
 ZVENO_API_KEY = os.environ.get("ZVENO_API_KEY")
 
@@ -67,33 +66,40 @@ async def process_mode(callback: CallbackQuery):
     original_text = post_data["text"]
     post_link = post_data["link"]
     mode = callback.data
+
     if mode == "simple":
+        # ИСПРАВЛЕННЫЙ ПРОМПТ: Требуем грамматику, только суть и строго русский язык
         prompt = (
-            "Ты — редактор Telegram-канала. Разбей текст на логические абзацы. "
-            "Ничего не перефразируй, просто наведи порядок. В конце добавь абзац "
-            "с заголовком '📌 Итог:' и в 1-2 предложениях напиши главную мысль. "
+            "Ты — профессиональный редактор Telegram-канала. Разбей текст на логические абзацы. "
+            "ИСПРАВЬ все грамматические и орфографические ошибки. Сделай текст максимально кратким, оставь только суть. "
+            "СТРОГО отвечай на русском языке. В конце добавь абзац с заголовком '📌 Итог:' и в 1 предложении напиши главную мысль. "
             f"Текст: {original_text}"
         )
     else:
+        # ИСПРАВЛЕННЫЙ ПРОМПТ: Требуем убрать воду, только суть и строго русский
         prompt = (
-            "Ты — креативный редактор Telegram-канала. Полностью перепиши этот текст "
-            "своими словами, сохранив смысл, но сделав его более живым и коротким. "
-            "Разбей на абзацы. В конце добавь свой вывод с заголовком '💡 Итог:' "
-            "на основе смысла текста. "
+            "Ты — креативный редактор Telegram-канала. Полностью перепиши этот текст своими словами. "
+            "Убери всю 'воду' и лишние детали, оставь только факты и суть. Сделай текст коротким и живым. "
+            "Разбей на абзацы. ИСПРАВЬ все грамматические ошибки. СТРОГО отвечай на русском языке. "
+            "В конце добавь свой вывод с заголовком '💡 Итог:' на основе смысла текста. "
             f"Текст: {original_text}"
         )
+
     try:
+        # СМЕНИЛИ МОДЕЛЬ на более умную (Ultra вместо Lightning)
         response = await client.chat.completions.create(
-            model="nvidia/nemotron-3.5-lightning:free",
+            model="nvidia/nemotron-3-ultra-550b-a55b:free",
             messages=[{"role": "user", "content": prompt}],
-            temperature=0.7,
+            temperature=0.5, # Уменьшили температуру, чтобы модель меньше фантазировала
         )
         result = response.choices[0].message.content
     except Exception as e:
         await callback.message.answer(f"Ошибка нейросети:\n{e}")
         return
+
     if mode == "simple" and post_link:
         result += f'\n\n<a href="{post_link}">🔗 Ссылка на пост</a>'
+
     await callback.message.answer(
         result, 
         parse_mode="HTML", 
@@ -105,8 +111,6 @@ async def healthcheck(request):
     return web.Response(text="Bot is running!")
 
 async def on_startup(app):
-    # Устанавливаем вебхук при старте
-    # URL будет известен после деплоя, Render передаст его в переменной RENDER_EXTERNAL_URL
     webhook_url = f"{os.environ.get('RENDER_EXTERNAL_URL')}/webhook"
     await bot.set_webhook(webhook_url)
     logging.info(f"Webhook set to {webhook_url}")
@@ -122,7 +126,6 @@ async def main():
     app.router.add_get("/", healthcheck)
     app.router.add_post("/webhook", webhook_handler)
     
-    # Устанавливаем вебхук перед запуском сервера
     await on_startup(app)
     
     port = int(os.environ.get("PORT", 8080))
@@ -132,7 +135,6 @@ async def main():
     await site.start()
     logging.info(f"Web server started on port {port}")
     
-    # Держим сервер запущенным
     await asyncio.Event().wait()
 
 if __name__ == "__main__":

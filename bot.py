@@ -84,7 +84,7 @@ async def process_mode(callback: CallbackQuery):
         )
     try:
         response = await client.chat.completions.create(
-            model="dots-studio/dots-3-note-preview:free",
+            model="nvidia/nemotron-3.5-lightning:free",
             messages=[{"role": "user", "content": prompt}],
             temperature=0.7,
         )

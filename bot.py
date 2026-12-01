@@ -9,8 +9,8 @@ from openai import AsyncOpenAI
 
 # ===== ТВОИ НАСТРОЙКИ =====
 # Токены мы позже спрячем в переменные окружения на Render, пока оставь их здесь
-BOT_TOKEN = "9061507397:AAF7LcZRLoLCa_v_utKvux7P4aYCTzpLOuc"
-ZVENO_API_KEY = "sk-Olws-1yfkLyoL1S96cJlwNP-sZ8vj0WfDK-fRt1RYtg"
+BOT_TOKEN = os.environ.get("BOT_TOKEN")
+ZVENO_API_KEY = os.environ.get("ZVENO_API_KEY")
 
 client = AsyncOpenAI(
     api_key=ZVENO_API_KEY,

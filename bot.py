@@ -39,7 +39,6 @@ async def handle_post(message: types.Message):
     if not text.strip():
         await message.answer("Не вижу текста. Перешли пост или напиши текст.")
         return
-
     post_link = ""
     if message.forward_from_chat and message.forward_from_message_id:
         chat_username = message.forward_from_chat.username
@@ -48,12 +47,8 @@ async def handle_post(message: types.Message):
         else:
             chat_id_str = str(message.forward_from_chat.id).replace("-100", "")
             post_link = f"https://t.me/c/{chat_id_str}/{message.forward_from_message_id}"
-
-    # Сохраняем ID фото, если оно есть в посте
     photo_id = message.photo[-1].file_id if message.photo else None
-
     user_posts[message.message_id] = {"text": text, "link": post_link, "photo": photo_id}
-    
     await message.answer(
         "Выбери режим обработки:", 
         reply_markup=get_mode_keyboard(), 
@@ -64,21 +59,17 @@ async def handle_post(message: types.Message):
 async def process_mode(callback: CallbackQuery):
     original_msg_id = callback.message.reply_to_message.message_id if callback.message.reply_to_message else None
     post_data = user_posts.get(original_msg_id)
-    
     if not post_data:
         await callback.answer("Ошибка: пост не найден. Перешли его заново.", show_alert=True)
         return
-
     await callback.answer("Обрабатываю...")
     await callback.message.edit_reply_markup(reply_markup=None)
-
     original_text = post_data["text"]
     post_link = post_data["link"]
     photo_id = post_data.get("photo")
     mode = callback.data
 
     if mode == "simple":
-        # Просим написать P.S. вместо Итога
         prompt = (
             "Ты — профессиональный редактор Telegram-канала. Разбей текст на логические абзацы. "
             "ИСПРАВЬ все грамматические и орфографические ошибки. Сделай текст максимально кратким, оставь только суть. "
@@ -86,7 +77,6 @@ async def process_mode(callback: CallbackQuery):
             f"Текст: {original_text}"
         )
     else:
-        # Просим написать P.S. вместо Итога
         prompt = (
             "Ты — креативный редактор Telegram-канала. Полностью перепиши этот текст своими словами. "
             "Убери всю 'воду' и лишние детали, оставь только факты и суть. Сделай текст коротким и живым. "
@@ -106,14 +96,10 @@ async def process_mode(callback: CallbackQuery):
         await callback.message.answer(f"Ошибка нейросети:\n{e}")
         return
 
-    # Делаем текст цитатой
     formatted_result = f"<blockquote>{result}</blockquote>"
-
-    # Если нужен режим 1, добавляем ссылку
     if mode == "simple" and post_link:
         formatted_result += f'\n\n<a href="{post_link}">🔗 Ссылка на пост</a>'
 
-    # Отправляем: если есть фото - отправляем с фото (фото будет сверху), если нет - просто текст
     if photo_id:
         try:
             await callback.message.answer_photo(
@@ -122,47 +108,38 @@ async def process_mode(callback: CallbackQuery):
                 parse_mode="HTML"
             )
         except Exception as e:
-            # Если текст слишком длинный для подписи к фото (лимит 1024 символа), отправляем текстом
-            await callback.message.answer(
-                formatted_result, 
-                parse_mode="HTML"
-            )
+            await callback.message.answer(formatted_result, parse_mode="HTML")
     else:
-        await callback.message.answer(
-            formatted_result, 
-            parse_mode="HTML"
-        )
+        await callback.message.answer(formatted_result, parse_mode="HTML")
 
-# ===== ВЕБ-СЕРВЕР ДЛЯ RENDER =====
+# ===== ВЕБ-СЕРВЕР ДЛЯ RENDER (ИСПРАВЛЕНО) =====
 async def healthcheck(request):
     return web.Response(text="Bot is running!")
-
-async def on_startup(app):
-    webhook_url = f"{os.environ.get('RENDER_EXTERNAL_URL')}/webhook"
-    await bot.set_webhook(webhook_url)
-    logging.info(f"Webhook set to {webhook_url}")
 
 async def webhook_handler(request):
     update = types.Update.model_validate(await request.json(), context={"bot": bot})
     await dp.feed_update(bot, update)
     return web.Response()
 
-async def main():
-    logging.basicConfig(level=logging.INFO)
+async def on_startup(app):
+    # Устанавливаем вебхук при старте. Оборачиваем в try/except, чтобы ошибка не убила сервер.
+    try:
+        webhook_url = f"{os.environ.get('RENDER_EXTERNAL_URL')}/webhook"
+        await bot.set_webhook(webhook_url)
+        logging.info(f"Webhook set to {webhook_url}")
+    except Exception as e:
+        logging.error(f"Failed to set webhook: {e}")
+
+def create_app():
     app = web.Application()
     app.router.add_get("/", healthcheck)
     app.router.add_post("/webhook", webhook_handler)
-    
-    await on_startup(app)
-    
-    port = int(os.environ.get("PORT", 8080))
-    runner = web.AppRunner(app)
-    await runner.setup()
-    site = web.TCPSite(runner, "0.0.0.0", port)
-    await site.start()
-    logging.info(f"Web server started on port {port}")
-    
-    await asyncio.Event().wait()
+    app.on_startup.append(on_startup)
+    return app
 
 if __name__ == "__main__":
-    asyncio.run(main()) 
+    logging.basicConfig(level=logging.INFO)
+    app = create_app()
+    port = int(os.environ.get("PORT", 8080))
+    # run_app сам корректно запустит сервер на 0.0.0.0 и нужном порту
+    web.run_app(app, host="0.0.0.0", port=port)
